@@ -1,13 +1,17 @@
 spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    # Serializadores definidos de forma explicita (no se depende de valores por defecto):
+    #  - clave: String (id de la entidad)
+    #  - valor: PedidoVentaEvent -> JSON (mismo record que deserializa el consumidor del topico pedidos.ventas)
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
-      acks: all
+      acks: all   # el broker confirma solo cuando el mensaje esta en las replicas sincronizadas
       properties:
         # Si Kafka no esta disponible, no bloquear la operacion de negocio (por defecto espera 60 s)
         max.block.ms: 3000
+        enable.idempotence: true   # un reintento del productor no duplica el evento
         spring.json.add.type.headers: false
   rabbitmq:
     addresses: ${RABBITMQ_ADDRESSES:localhost:5672}

@@ -23,6 +23,10 @@ import java.util.Map;
  *   DELETE /api/topics/{name}            eliminar topico
  *   GET    /api/topics/{name}/configs    listar configuraciones del topico
  *   PUT    /api/topics/{name}/configs    modificar / restablecer configuraciones del topico
+ *   GET    /api/consumer-groups          listar consumer groups activos
+ *   GET    /api/consumer-groups/{id}     detalle del grupo: estado, miembros, offsets y lag
+ *   GET    /api/consumer-groups/{id}/lag lag (mensajes pendientes) total y por particion
+ *   DELETE /api/consumer-groups/{id}     eliminar un grupo sin miembros activos
  */
 @RestController
 @RequestMapping("/api")
@@ -81,9 +85,8 @@ public class KafkaAdminController {
         return Map.of("message", "Configuracion actualizada", "name", name);
     }
 
-    //metodos nuevos para kafka admin 
-
-        @GetMapping("/consumer-groups")
+    // ---- consumer groups
+    @GetMapping("/consumer-groups")
     public List<Map<String, Object>> listarGrupos() {
         return service.listarGrupos();
     }
@@ -91,6 +94,11 @@ public class KafkaAdminController {
     @GetMapping("/consumer-groups/{id}")
     public Map<String, Object> describirGrupo(@PathVariable String id) {
         return service.describirGrupo(id);
+    }
+
+    @GetMapping("/consumer-groups/{id}/lag")
+    public Map<String, Object> lagGrupo(@PathVariable String id) {
+        return service.lagGrupo(id);
     }
 
     @DeleteMapping("/consumer-groups/{id}")

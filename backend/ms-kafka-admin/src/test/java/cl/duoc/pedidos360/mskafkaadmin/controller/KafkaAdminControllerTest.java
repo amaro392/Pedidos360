@@ -102,4 +102,27 @@ class KafkaAdminControllerTest {
         when(service.cluster()).thenThrow(new KafkaAdminException("Kafka no respondio", new RuntimeException()));
         mvc.perform(get("/api/cluster")).andExpect(status().isBadGateway());
     }
+
+    @Test
+    void getConsumerGroups_responde_200() throws Exception {
+        when(service.listarGrupos()).thenReturn(java.util.List.of(java.util.Map.of("groupId", "productos-analitica")));
+
+        mvc.perform(get("/api/consumer-groups")).andExpect(status().isOk());
+        verify(service).listarGrupos();
+    }
+
+    @Test
+    void getLagDeUnGrupo_responde_200() throws Exception {
+        when(service.lagGrupo("productos-analitica")).thenReturn(java.util.Map.of("groupId", "productos-analitica", "lagTotal", 0L));
+
+        mvc.perform(get("/api/consumer-groups/productos-analitica/lag")).andExpect(status().isOk());
+        verify(service).lagGrupo("productos-analitica");
+    }
+
+    @Test
+    void getGrupoInexistente_responde_404() throws Exception {
+        when(service.describirGrupo("no-existe")).thenThrow(new NoSuchElementException("no existe"));
+
+        mvc.perform(get("/api/consumer-groups/no-existe")).andExpect(status().isNotFound());
+    }
 }

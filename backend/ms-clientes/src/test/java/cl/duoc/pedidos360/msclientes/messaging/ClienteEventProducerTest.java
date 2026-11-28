@@ -10,6 +10,8 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -47,5 +49,25 @@ class ClienteEventProducerTest {
     void si_kafka_falla_no_se_propaga_la_excepcion() {
         when(template.send(anyString(), anyString(), any())).thenThrow(new IllegalStateException("sin broker"));
         assertDoesNotThrow(() -> producer.publicarRegistrado(cliente()));
+    }
+
+    @Test
+    void devuelve_el_futuro_del_envio_completado_cuando_el_broker_confirma() {
+        when(template.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
+
+        CompletableFuture<?> futuro = producer.publicarRegistrado(cliente());
+
+        assertTrue(futuro.isDone());
+        assertFalse(futuro.isCompletedExceptionally());
+    }
+
+    @Test
+    void el_futuro_se_completa_con_error_cuando_el_envio_falla_pero_no_lanza_excepcion() {
+        when(template.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("timeout")));
+
+        CompletableFuture<?> futuro = assertDoesNotThrow(() -> producer.publicarRegistrado(cliente()));
+
+        assertTrue(futuro.isCompletedExceptionally());
     }
 }

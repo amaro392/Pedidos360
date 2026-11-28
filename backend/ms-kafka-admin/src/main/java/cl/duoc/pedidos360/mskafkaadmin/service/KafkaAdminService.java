@@ -253,9 +253,8 @@ public class KafkaAdminService {
         return new KafkaAdminException("Error comunicando con Kafka: " + causa.getMessage(), causa);
     }
 
-    //metodos para kafka-admin, 
-
-        public List<Map<String, Object>> listarGrupos() {
+    // ---------------------------------------------------------------- consumer groups
+    public List<Map<String, Object>> listarGrupos() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (ConsumerGroupListing g : esperar(admin.listConsumerGroups().all())) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -280,8 +279,13 @@ public class KafkaAdminService {
                     .map(TopicPartition::toString).sorted().toList());
             miembros.add(mm);
         }
-        Map<TopicPartition, OffsetAndMetadata> committed =
-                esperar(admin.listConsumerGroupOffsets(id).partitionsToOffsetAndMetadata());
+        Map<TopicPartition, OffsetAndMetadata> committed = new HashMap<>();
+        esperar(admin.listConsumerGroupOffsets(id).partitionsToOffsetAndMetadata())
+                .forEach((tp, om) -> {
+                    if (om != null) {   // null = el grupo aun no hizo commit en esa particion
+                        committed.put(tp, om);
+                    }
+                });
         Map<TopicPartition, OffsetSpec> latest = new HashMap<>();
         committed.keySet().forEach(tp -> latest.put(tp, OffsetSpec.latest()));
         Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> fin =
@@ -289,7 +293,8 @@ public class KafkaAdminService {
         List<Map<String, Object>> offsets = new ArrayList<>();
         long lagTotal = 0;
         for (Map.Entry<TopicPartition, OffsetAndMetadata> e : committed.entrySet()) {
-            long end = fin.get(e.getKey()).offset();
+            ListOffsetsResult.ListOffsetsResultInfo info = fin.get(e.getKey());
+            long end = info == null ? e.getValue().offset() : info.offset();
             long lag = Math.max(0, end - e.getValue().offset());
             lagTotal += lag;
             Map<String, Object> x = new LinkedHashMap<>();
@@ -305,6 +310,16 @@ public class KafkaAdminService {
         out.put("miembros", miembros);
         out.put("lagTotal", lagTotal);
         out.put("offsets", offsets);
+        return out;
+    }
+
+    /** Lag (mensajes pendientes de leer) del grupo: total y por particion. */
+    public Map<String, Object> lagGrupo(String id) {
+        Map<String, Object> detalle = describirGrupo(id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("groupId", id);
+        out.put("lagTotal", detalle.get("lagTotal"));
+        out.put("particiones", detalle.get("offsets"));
         return out;
     }
 

@@ -1,17 +1,24 @@
 spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    # Serializadores / deserializadores definidos de forma explicita (no se depende de valores por defecto):
+    #  - clave: String
+    #  - valor: JSON <-> ClienteEvent (record compartido con el productor, mismo paquete cl.duoc.pedidos360.events)
+    #  - ErrorHandlingDeserializer envuelve a JacksonJsonDeserializer: un payload invalido no rompe el
+    #    consumidor, se reintenta/descarta segun KafkaErrorHandlerConfig y termina en el DLT.
     consumer:
       group-id: notificaciones-clientes
       auto-offset-reset: earliest
+      enable-auto-commit: false
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
-        # Un mensaje con JSON invalido no debe bloquear al consumidor
         spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
         spring.json.value.default.type: cl.duoc.pedidos360.events.ClienteEvent
         spring.json.use.type.headers: false
         spring.json.trusted.packages: cl.duoc.pedidos360.events
+    listener:
+      ack-mode: record
   rabbitmq:
     addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
     username: ${RABBITMQ_USER:guest}
@@ -43,6 +50,9 @@ app:
       documentos-dead: documentos.dead
     dlq-listener-enabled: ${DLQ_LISTENER_ENABLED:false}
   kafka:
+    consumer:
+      # hilos por listener (un hilo por particion: los topicos tienen 3 particiones)
+      concurrency: 3
     topics:
       clientes-registro: clientes.registro
 

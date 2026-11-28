@@ -267,7 +267,8 @@ Requieren `Authorization: Bearer <JWT>` (mismo filtro y validación de audience 
 | GET | `/api/topics/{name}/configs` | Lista las configuraciones del tópico |
 | PUT | `/api/topics/{name}/configs` | Cambia o restablece configuraciones |
 | GET | `/api/consumer-groups` | Lista los consumer groups |
-| GET | `/api/consumer-groups/{id}` | Detalle del grupo: estado, miembros y offsets |
+| GET | `/api/consumer-groups/{id}` | Detalle del grupo: estado, miembros, offsets y lag |
+| GET | `/api/consumer-groups/{id}/lag` | Lag (mensajes pendientes) total y por partición |
 | DELETE | `/api/consumer-groups/{id}` | Elimina un grupo (debe estar sin miembros activos) |
 
 ```json
@@ -285,6 +286,67 @@ Validaciones: nombre obligatorio (letras, números, `.`, `_`, `-`), `partitions`
 (Kafka no permite reducirlas). Respuestas: `400` datos inválidos, `404` tópico inexistente, `409` tópico ya existe, `502` Kafka no disponible.
 Los tópicos internos (`__consumer_offsets`, etc.) no se pueden eliminar.
 
+## Robustez de Kafka
+
+### Serializadores y contrato de los mensajes
+
+Los (de)serializadores se declaran explícitamente en el `application.yml` de cada servicio (no se usan valores por defecto):
+
+| Lado | Clave | Valor |
+|---|---|---|
+| Productor (`ms-pedidos`, `ms-clientes`) | `StringSerializer` | `JacksonJsonSerializer` (`acks: all`, `enable.idempotence: true`) |
+| Consumidor (`ms-productos`, `ms-notificaciones`) | `StringDeserializer` | `ErrorHandlingDeserializer` -> `JacksonJsonDeserializer` con tipo por defecto fijo y `trusted.packages` |
+
+Ambos extremos de cada tópico comparten el mismo `record` (`PedidoVentaEvent`, `ClienteEvent`, paquete `cl.duoc.pedidos360.events`).
+Hay pruebas de contrato en cada servicio: el productor verifica que el JSON contiene los campos del contrato y el consumidor
+que ese mismo JSON se deserializa al DTO.
+
+### Productores (callbacks)
+
+`PedidoKafkaProducer` y `ClienteEventProducer` envían de forma asíncrona y reaccionan al `CompletableFuture` de
+`KafkaTemplate.send`: si el broker confirma, se registra partición y offset; si falla, se registra el error. En ambos casos
+el pedido/cliente igual se guarda, y el método devuelve el futuro por si el llamador quiere esperar la confirmación.
+
+### Consumidores
+
+El `@KafkaListener` es solo la entrada de infraestructura: delega en `VentasAnaliticaService` /
+`NotificacionService.registrarBienvenida`, donde están la validación y la lógica. Cada listener usa
+`concurrency = 3` (`app.kafka.consumer.concurrency`): tres hilos del mismo consumer group, uno por partición.
+
+### Reintentos y DLT
+
+`KafkaErrorHandlerConfig` (en `ms-productos` y `ms-notificaciones`) configura un `DefaultErrorHandler`:
+
+| Situación | Acción |
+|---|---|
+| Error recuperable | 3 reintentos con backoff exponencial (1 s, 2 s, 4 s), cada intento queda en el log |
+| Dato inválido (`IllegalArgumentException`) o JSON que no se puede deserializar | Sin reintentos, directo al DLT |
+| Reintentos agotados | El evento se publica en `<tópico>.DLT` y se registra en el log |
+
+Tópicos de mensajes fallidos: `pedidos.ventas.DLT` y `clientes.registro.DLT` (3 particiones, `retention.ms` 14 días).
+
+### Parámetros de los tópicos (TopicBuilder)
+
+| Tópico | Particiones / réplicas | `cleanup.policy` | `retention.ms` |
+|---|---|---|---|
+| `pedidos.ventas` | 3 / 3 | `delete` | 604800000 (7 días) |
+| `clientes.registro` | 3 / 3 | `compact,delete` | 2592000000 (30 días) |
+| `*.DLT` | 3 / 3 | `delete` | 1209600000 (14 días) |
+
+Todos con `min.insync.replicas = 2`.
+
+### Operación del clúster
+
+`kafka/scripts/kafka-ops.sh` y los comandos equivalentes están documentados en [`kafka/OPERACIONES.md`](kafka/OPERACIONES.md):
+estado del clúster, consumer groups activos, lag y mensajes en los DLT.
+
+```bash
+cd kafka
+./scripts/kafka-ops.sh status
+./scripts/kafka-ops.sh groups
+./scripts/kafka-ops.sh lag productos-analitica
+```
+
 ## Cómo probar el flujo Kafka
 
 1. Con Kafka y los servicios levantados, crear un pedido desde el frontend (o `POST /api/pedidos`).
@@ -292,3 +354,10 @@ Los tópicos internos (`__consumer_offsets`, etc.) no se pueden eliminar.
 3. Log de `ms-productos`: `Venta procesada pedidoId=...`; `GET /api/analitica/ventas` muestra el ranking de productos.
 4. Crear un cliente (`POST /api/clientes`): log de `ms-notificaciones` `Notificacion de bienvenida generada ...` y la notificación aparece en `GET /api/notificaciones`.
 5. En Kafka UI (`http://localhost:8090`) → Topics → `pedidos.ventas` → Messages: se ve el JSON publicado y los offsets por partición.
+
+### Probar el DLT de Kafka
+
+1. Publicar un mensaje inválido en `clientes.registro` (JSON roto o `email` vacío), por ejemplo desde Kafka UI → Topics → `clientes.registro` → Produce Message
+   con valor `{"clienteId":99,"nombre":"X","email":" ","tipo":"CLIENTE_REGISTRADO","ocurridoEn":"x"}`.
+2. Log de `ms-notificaciones`: `Evento enviado a DLT topic=clientes.registro.DLT ...` (el email vacío no se reintenta; un error recuperable muestra antes `Reintento 1 fallido ...`).
+3. El mensaje aparece en el tópico `clientes.registro.DLT` (Kafka UI o `./scripts/kafka-ops.sh dlt`) y el consumidor sigue procesando los siguientes eventos.

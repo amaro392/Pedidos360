@@ -1,7 +1,6 @@
 package cl.duoc.pedidos360.ms_notificaciones.messaging.cliente;
 
 import cl.duoc.pedidos360.events.ClienteEvent;
-import cl.duoc.pedidos360.ms_notificaciones.entity.Notificacion;
 import cl.duoc.pedidos360.ms_notificaciones.service.NotificacionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,7 +8,13 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Consumidor Kafka del topico "clientes.registro": genera la notificacion de bienvenida.
+ * Consumidor Kafka del topico "clientes.registro".
+ *
+ * Es solo la capa de entrada de infraestructura: recibe el evento ya deserializado y lo delega en
+ * NotificacionService. La validacion y la logica de dominio (armar la notificacion) viven en el servicio.
+ * Si el servicio lanza una excepcion, el DefaultErrorHandler (KafkaErrorHandlerConfig) aplica los
+ * reintentos con backoff y, al final, reenvia el evento al topico clientes.registro.DLT.
+ *
  * Es independiente de los consumidores RabbitMQ (pedidos, tickets, documentos).
  */
 @Component
@@ -22,18 +27,13 @@ public class ClienteEventConsumer {
         this.service = service;
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.clientes-registro}", groupId = "${spring.kafka.consumer.group-id}")
+    // concurrency = 3: tres hilos del mismo consumer group, uno por particion del topico (3 particiones),
+    // leen en paralelo.
+    @KafkaListener(topics = "${app.kafka.topics.clientes-registro}",
+            groupId = "${spring.kafka.consumer.group-id}",
+            concurrency = "${app.kafka.consumer.concurrency:3}")
     public void onClienteRegistrado(ClienteEvent ev) {
-        if (ev.email() == null || ev.email().isBlank()) {
-            throw new IllegalArgumentException("email vacio en evento de cliente");
-        }
-        String nombre = (ev.nombre() == null || ev.nombre().isBlank()) ? "cliente" : ev.nombre();
-        Notificacion n = new Notificacion();
-        n.setDestinatarioEmail(ev.email());
-        n.setTipo("CLIENTE_REGISTRADO");
-        n.setAsunto("Bienvenido a Pedidos360");
-        n.setMensaje("Hola " + nombre + ", tu cuenta fue registrada correctamente en Pedidos360.");
-        service.enviar(n);
-        log.info("Notificacion de bienvenida generada clienteId={} email={}", ev.clienteId(), ev.email());
+        service.registrarBienvenida(ev);
+        log.info("Evento clientes.registro procesado clienteId={}", ev.clienteId());
     }
 }
