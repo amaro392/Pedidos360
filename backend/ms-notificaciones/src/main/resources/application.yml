@@ -48,7 +48,7 @@ app:
       notificaciones-dead: notificaciones.dead
       tickets-dead: tickets.dead
       documentos-dead: documentos.dead
-    dlq-listener-enabled: ${DLQ_LISTENER_ENABLED:false}
+    dlq-listener-enabled: ${DLQ_LISTENER_ENABLED:true}
   kafka:
     consumer:
       # hilos por listener (un hilo por particion: los topicos tienen 3 particiones)
