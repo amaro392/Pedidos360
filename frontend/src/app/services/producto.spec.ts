@@ -1,28 +1,21 @@
-import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ProductoService } from './producto';
+import { environment } from '../../environments/environment';
 
-export interface ProductoDTO {
-  id?: number;
-  nombre: string;
-  precio: number;
-  stock: number;
-  categoria: string;
-}
-
-@Injectable({
-  providedIn: 'root'
-})
-export class Producto {
-  private apiUrl = 'http://localhost:8082/api/productos';
-
-  constructor(private http: HttpClient) {}
-
-  listar(): Observable<ProductoDTO[]> {
-    return this.http.get<ProductoDTO[]>(this.apiUrl);
-  }
-
-  crear(producto: ProductoDTO): Observable<ProductoDTO> {
-    return this.http.post<ProductoDTO>(this.apiUrl, producto);
-  }
-}
+describe('ProductoService', () => {
+  let service: ProductoService;
+  let http: HttpTestingController;
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    service = TestBed.inject(ProductoService);
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => http.verify());
+  it('should list products', () => {
+    service.listar().subscribe((d) => expect(d.length).toBe(1));
+    const req = http.expectOne(environment.apiBaseUrl + '/productos');
+    req.flush([{ id: 1, nombre: 'T', precio: 1, stock: 1, categoria: 'x' }]);
+  });
+});
